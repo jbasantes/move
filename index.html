@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#140A0D">
+<title>MOVE</title>
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+html,body{margin:0;height:100%;background:#140A0D;color:#F5ECE8;font-family:system-ui,-apple-system,sans-serif}
+.c{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;box-sizing:border-box;text-align:center}
+img{width:88px;height:88px;border-radius:24px;box-shadow:0 12px 40px rgba(202,1,69,.45)}
+p{margin:0;color:#B3A4A8;font-size:14px;max-width:300px;line-height:1.5}
+input{width:100%;max-width:320px;height:48px;border-radius:14px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#F5ECE8;padding:0 14px;font-size:15px;box-sizing:border-box}
+button{height:48px;padding:0 24px;border-radius:99px;border:0;background:#E2224F;color:#fff;font-weight:700;font-size:15px}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div class="c">
+  <img src="icon.png" alt="MOVE">
+  <p id="msg">Abriendo MOVE…</p>
+  <div id="setup" class="hide" style="display:flex;flex-direction:column;gap:12px;align-items:center;width:100%">
+    <input id="url" type="url" placeholder="Pega aquí el enlace de la app" aria-label="Enlace de la app">
+    <button onclick="guardar()">Guardar y abrir</button>
+  </div>
+</div>
+<script>
+const KEY='move_app_url';
+function valido(u){ return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(u); }
+function abrir(u){ document.getElementById('msg').textContent='Abriendo MOVE…'; setTimeout(()=>location.replace(u),350); }
+function guardar(){
+  const u=document.getElementById('url').value.trim();
+  if(!valido(u)){ document.getElementById('msg').textContent='Ese enlace no parece ser el de la app. Revísalo.'; return; }
+  try{ localStorage.setItem(KEY,u); }catch(e){}
+  abrir(u);
+}
+let u='';
+const h=new URLSearchParams(location.hash.slice(1)).get('app');
+if(h && valido(h)){ u=h; try{ localStorage.setItem(KEY,h); }catch(e){} }
+if(!u){ try{ u=localStorage.getItem(KEY)||''; }catch(e){} }
+if(valido(u)){ abrir(u); }
+else { document.getElementById('msg').textContent='Primera vez: pega el enlace de la app de MOVE.'; document.getElementById('setup').classList.remove('hide'); }
+</script>
+</body>
+</html>
