@@ -149,7 +149,7 @@ button,input,select,textarea{font-family:inherit;font-size:15px;color:inherit}
         <div><div class="u" style="font-size:30px;font-weight:700;color:#FF5C7F" id="h-cobrar">0</div><div style="font-size:12px;color:var(--sub)">por cobrar</div></div>
       </div>
     </div>
-    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:18px"><span class="u" style="font-size:15px;font-weight:500">Próximas citas</span><button onclick="go('agenda')" style="border:0;background:none;color:var(--red2);font-weight:600;font-size:13px;cursor:pointer">Ver agenda</button></div>
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:18px"><span class="u" style="font-size:15px;font-weight:500">Citas de hoy</span><button onclick="go('agenda')" style="border:0;background:none;color:var(--red2);font-weight:600;font-size:13px;cursor:pointer">Ver agenda</button></div>
     <div class="k list" id="h-proximas"></div>
     <div id="h-avisos"></div>
   </section>
@@ -297,7 +297,8 @@ async function cargarHoy(){
   const d=s2d(r.hoy); $('hoy-fecha').textContent=(DIAS[d.getDay()]+' '+d.getDate()+' · '+MESES[d.getMonth()].slice(0,3)).toUpperCase();
   $('h-citas').textContent=r.citasHoy; $('h-cobrar').textContent=r.porCobrar;
   $('ring').setAttribute('stroke-dasharray', (314*r.ocupacion/100).toFixed(0)+' 314'); $('ring-t').textContent=r.ocupacion+'%';
-  $('h-proximas').innerHTML = r.proximas.length ? r.proximas.map(c=>`<div class="row" onclick="accionesCita('${c.id}')"><span class="u" style="font-size:13px;font-weight:500;width:46px">${c.hora}</span><span style="width:4px;height:30px;border-radius:4px;background:${c.espacio==='Camilla'?'var(--yel)':'var(--red)'}"></span><div class="grow"><span class="t">${esc(c.cliente)}</span><span class="s">${esc(c.servicio)}</span></div><span class="pill p-mute">${esc(c.espacio)}</span></div>`).join('') : '<div class="empty">No quedan citas para hoy</div>';
+  S.dia = {citas: r.proximas.slice()};
+  $('h-proximas').innerHTML = r.proximas.length ? r.proximas.map(c=>{ const pasada=c.fin<=r.ahora; return `<div class="row" style="${pasada&&c.estado==='Agendada'?'':pasada?'opacity:.55':''}" onclick="accionesCita('${c.id}')"><span class="u" style="font-size:13px;font-weight:500;width:46px">${c.hora}</span><span style="width:4px;height:30px;border-radius:4px;background:${c.espacio==='Camilla'?'var(--yel)':'var(--red)'}"></span><div class="grow"><span class="t">${esc(c.cliente)}</span><span class="s">${esc(c.servicio)}</span></div><span class="pill ${c.estado==='Asistió'?'p-ok':c.estado==='No vino'?'p-red':pasada?'p-pen':'p-mute'}">${c.estado==='Agendada'?(pasada?'Marcar':esc(c.espacio)):esc(c.estado)}</span></div>`; }).join('') : '<div class="empty">No hay citas agendadas para hoy</div>';
   $('h-avisos').innerHTML = r.avisos.map(a=>`<div class="k card" style="display:flex;gap:10px;align-items:center;border-radius:20px;padding:12px 16px;${a.tipo==='plan'?'cursor:pointer':''}" ${a.tipo==='plan'?`onclick="abrirFicha('${a.clienteId}')"`:''}><span class="u" style="background:${a.tipo==='plan'?'var(--red)':'var(--yel)'};color:${a.tipo==='plan'?'#fff':'#140A0D'};padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700">${a.tipo==='plan'?'PLAN':'AVISO'}</span><span style="font-size:13px">${esc(a.titulo)}${a.fecha?' · vence '+fLarga(a.fecha):''}</span></div>`).join('');
 }
 
@@ -351,18 +352,37 @@ function optHoras(sel){ const c=S.boot.config; let o=''; for(let h=c.apertura;h<
 function formCita(p){
   const fecha=p.fecha||S.fecha||S.boot.hoy;
   abrir(`<h2>Nueva cita</h2>
-  <div class="f"><label for="ct-c">Cliente</label><select id="ct-c">${optClientes(p.clienteId)}</select></div>
-  <div class="f"><label for="ct-s">Servicio</label><select id="ct-s">${optServicios(p.servicioId)}</select></div>
+  <div class="f"><label for="ct-c">Cliente</label><select id="ct-c" onchange="cargarContratos()">${optClientes(p.clienteId)}</select></div>
+  <div class="f"><label for="ct-s">Servicio</label><select id="ct-s" onchange="onServ()">${optServicios(p.servicioId)}</select></div>
+  <div id="ct-pago" style="display:none"><div style="font-size:12px;color:var(--sub);margin:-4px 0 8px">Se agregará como un servicio nuevo del cliente.</div><div class="grid2" style="margin:0"><div class="f"><label for="ct-pp">¿Ya pagó?</label><select id="ct-pp"><option value="">Pendiente</option><option value="1">Sí, pagó</option></select></div><div class="f"><label for="ct-pm">Método</label><select id="ct-pm">${METODOS}</select></div></div></div>
   <div class="grid2" style="margin:0"><div class="f"><label for="ct-f">Fecha</label><input id="ct-f" type="date" value="${fecha}"></div><div class="f"><label for="ct-h">Hora</label><select id="ct-h">${optHoras(p.hora||'')}</select></div></div>
   <div class="f"><label for="ct-n">Notas (opcional)</label><input id="ct-n" type="text"></div>
   <div class="err" id="ct-err"></div><div class="chips" id="ct-sug"></div>
   <button class="btn btn-red" style="width:100%" id="ct-ok" onclick="guardarCita()">Agendar</button>
   <button class="btn" style="width:100%;margin-top:8px;background:none;color:var(--sub)" onclick="formCliente(true)">+ Cliente nuevo</button>`);
+  if(p.clienteId) cargarContratos();
 }
+async function cargarContratos(){
+  const cid=$('ct-c').value, s=$('ct-s');
+  if(!cid){ s.innerHTML=optServicios(''); onServ(); return; }
+  s.innerHTML='<option value="">Cargando servicios…</option>';
+  let pl=[]; try{ pl=await call('getPlanesCliente',cid); }catch(e){}
+  if($('ct-c').value!==cid) return;
+  const ok=pl.filter(p=>p.tipo==='Mensual'||p.restantes>0);
+  let h='<option value="">Elegir servicio…</option>';
+  if(ok.length) h+='<optgroup label="Contratados (reservados o pagados)">'+ok.map(p=>`<option value="pl:${p.id}">${esc(p.nombre)} · ${p.tipo==='Mensual'?(p.dias===null?'inicia al pagar':'quedan '+p.dias+' días'):'quedan '+p.restantes+' de '+p.incluidas}${p.pagado?'':' · $ pendiente'}</option>`).join('')+'</optgroup>';
+  h+=optServicios('').replace('<option value="">Elegir servicio…</option>','').replace(/<optgroup label="/g,'<optgroup label="Otros · ').replace(/value="([^"]+)"/g,'value="s:$1"');
+  s.innerHTML=h; if(ok.length) s.value='pl:'+ok[0].id; onServ();
+}
+function onServ(){ const v=$('ct-s').value||''; $('ct-pago').style.display=v.indexOf('s:')===0?'block':'none'; }
 async function guardarCita(){
-  const d={clienteId:$('ct-c').value, servicioId:$('ct-s').value, fecha:$('ct-f').value, hora:$('ct-h').value, notas:$('ct-n').value};
+  const v=$('ct-s').value||'';
+  const d={clienteId:$('ct-c').value, fecha:$('ct-f').value, hora:$('ct-h').value, notas:$('ct-n').value};
+  if(v.indexOf('pl:')===0) d.planId=v.slice(3);
+  else if(v.indexOf('s:')===0){ d.servicioId=v.slice(2); d.nuevo=true; d.pagado=!!$('ct-pp').value; d.metodo=$('ct-pm').value; }
+  else if(v) d.servicioId=v;
   const err=$('ct-err'); err.classList.remove('on'); $('ct-sug').innerHTML='';
-  if(!d.clienteId||!d.servicioId||!d.fecha){ err.textContent='Elige cliente, servicio y fecha'; err.classList.add('on'); return; }
+  if(!d.clienteId||!(d.planId||d.servicioId)||!d.fecha){ err.textContent='Elige cliente, servicio y fecha'; err.classList.add('on'); return; }
   busy($('ct-ok'),true);
   const r=await call('crearCita',d).finally(()=>busy($('ct-ok'),false));
   if(!r.ok){ err.textContent=r.msg; err.classList.add('on'); $('ct-sug').innerHTML=(r.sugerencias||[]).map(h=>`<button class="chip" onclick="$('ct-h').value='${h}';guardarCita()">${h}</button>`).join(''); return; }
@@ -393,15 +413,16 @@ function pintarClientes(){
 }
 function etiquetaPlan(p){
   if(!p) return '<span class="pill p-mute">Sin plan</span>';
+  const mas = p.otros>0 ? ' +'+p.otros : '';
   if(p.renovar||p.estado==='Terminado') return '<span class="pill p-red">Renovar</span>';
   if(p.tipo==='Mensual'){
     if(p.dias===null) return '<span class="pill p-mute">Inicia al pagar</span>';
-    return `<span class="pill ${p.dias<=3?'p-pen':'p-ok'}">${p.dias===0?'Vence hoy':p.dias===1?'Queda 1 día':'Quedan '+p.dias+' días'}</span>`;
+    return `<span class="pill ${p.dias<=3?'p-pen':'p-ok'}">${p.dias===0?'Vence hoy':p.dias===1?'Queda 1 día':'Quedan '+p.dias+' días'}${mas}</span>`;
   }
-  return `<span class="pill ${p.incluidas-p.usadas<=1?'p-pen':'p-ok'}">${p.usadas} de ${p.incluidas} sesiones</span>`;
+  return `<span class="pill ${(p.incluidas-p.usadas<=1&&p.incluidas>1)||p.dias<=7?'p-pen':'p-ok'}">${p.usadas} de ${p.incluidas} · ${p.dias} días${mas}</span>`;
 }
 function etiquetaPago(debe){ return debe>0 ? `<span class="pill p-pen">$ ${(Number(debe)||0).toFixed(2).replace(/\.00$/,'')} pendiente</span>` : ''; }
-function optPlanes(){ return '<option value="">Elegir plan…</option>'+S.boot.servicios.filter(x=>x.plan).map(x=>`<option value="${x.id}">${esc(x.nombre)} · ${money(x.precio)}</option>`).join(''); }
+function optPlanes(){ return optServicios(''); }
 const METODOS='<option>Efectivo</option><option>Transferencia</option><option>Tarjeta</option>';
 function formCliente(desdeCita, c){
   c=c||{};
@@ -409,8 +430,8 @@ function formCliente(desdeCita, c){
   <div class="f"><label for="nc-n">Nombre y apellido</label><input id="nc-n" value="${esc(c.nombre||'')}" autocomplete="off"></div>
   <div class="f"><label for="nc-t">Teléfono</label><input id="nc-t" type="tel" value="${esc(c.tel||'')}"></div>
   <div class="f"><label for="nc-e">Email (opcional)</label><input id="nc-e" type="email" value="${esc(c.email||'')}"></div>
-  ${c.id?'':`<div class="f"><label for="nc-p">Plan (opcional)</label><select id="nc-p" onchange="$('nc-pago').style.display=this.value?'grid':'none'">${optPlanes().replace('Elegir plan…','Sin plan por ahora')}</select></div>
-  <div class="grid2" id="nc-pago" style="margin:0;display:none"><div class="f"><label for="nc-pe">¿Ya pagó el plan?</label><select id="nc-pe"><option value="">Pendiente</option><option value="1">Sí, pagó</option></select></div><div class="f"><label for="nc-me">Método</label><select id="nc-me">${METODOS}</select></div></div>`}
+  ${c.id?'':`<div class="f"><label for="nc-p">Servicio que contrata (opcional)</label><select id="nc-p" onchange="$('nc-pago').style.display=this.value?'grid':'none'">${optPlanes().replace('Elegir servicio…','Ninguno por ahora')}</select></div>
+  <div class="grid2" id="nc-pago" style="margin:0;display:none"><div class="f"><label for="nc-pe">¿Ya pagó?</label><select id="nc-pe"><option value="">Pendiente</option><option value="1">Sí, pagó</option></select></div><div class="f"><label for="nc-me">Método</label><select id="nc-me">${METODOS}</select></div></div>`}
   ${c.id?`<div class="f"><label for="nc-s">Estado</label><select id="nc-s"><option ${c.estado!=='Inactivo'?'selected':''}>Activo</option><option ${c.estado==='Inactivo'?'selected':''}>Inactivo</option></select></div>`:''}
   <div class="f"><label for="nc-o">Notas (opcional)</label><textarea id="nc-o">${esc(c.notas||'')}</textarea></div>
   <div class="err" id="nc-err"></div>
@@ -441,49 +462,52 @@ async function abrirFicha(id){
   <div style="font-size:12px;color:var(--sub);margin-top:8px">Cliente desde ${c.inicio?fLarga(c.inicio):'—'} ${c.tel?'· '+esc(c.tel):''}</div>
   ${tarjetaPlan(r.planes, c.id)}
   <div class="grid3"><div class="k stat"><b>${r.asistidas}</b><span>asistidas</span></div><div class="k stat"><b>${r.citas.length}</b><span>citas</span></div><div class="k stat"><b style="color:${pend?'#FF5C7F':'var(--ink)'}">${pend}</b><span>pagos pendientes</span></div></div>
-  <div class="grid2"><button class="btn btn-red" onclick="formCita({clienteId:'${c.id}'})">Agendar</button><button class="btn k" onclick="formPlan('${c.id}')">Nuevo plan</button></div>
+  <div class="grid2"><button class="btn btn-red" onclick="formCita({clienteId:'${c.id}'})">Agendar</button><button class="btn k" onclick="formPlan('${c.id}')">Nuevo servicio</button></div>
   <button class="btn" style="width:100%;margin-top:6px;background:none;color:var(--red2);height:40px" onclick="formPago({clienteId:'${c.id}'})">Registrar pago de sesión suelta</button>
   ${c.notas?`<div class="k card" style="font-size:13px;color:var(--sub)">${esc(c.notas)}</div>`:''}
   <div class="lbl" style="margin-top:20px">CITAS</div>
   <div class="k list">${r.citas.length?r.citas.slice(0,8).map(x=>`<div class="row" onclick="S.fecha='${x.fecha}';accionesCita('${x.id}')"><div class="grow"><span class="t">${esc(x.servicio)}</span><span class="s">${fLarga(x.fecha)} · ${x.hora}${x.reag?' · reagendada':''}</span></div><span class="pill ${x.estado==='Asistió'?'p-ok':x.estado==='Agendada'?'p-mute':'p-red'}">${esc(x.estado)}</span></div>`).join(''):'<div class="empty">Sin citas todavía</div>'}</div>
-  ${r.planes.length>1?`<div class="lbl" style="margin-top:20px">PLANES ANTERIORES</div><div class="k list">${r.planes.slice(1).map(p=>`<div class="row" style="cursor:default"><div class="grow"><span class="t">${esc(p.nombre)}</span><span class="s">Comprado ${p.compra?fLarga(p.compra):''}${p.tipo==='Mensual'?'':' · '+p.usadas+' de '+p.incluidas+' sesiones'}</span></div><span class="pill ${p.estado==='Activo'?'p-ok':'p-mute'}">${p.estado}</span></div>`).join('')}</div>`:''}
+  ${r.planes.some(p=>p.estado!=='Activo')?`<div class="lbl" style="margin-top:20px">SERVICIOS ANTERIORES</div><div class="k list">${r.planes.filter(p=>p.estado!=='Activo').map(p=>`<div class="row" style="cursor:default"><div class="grow"><span class="t">${esc(p.nombre)}</span><span class="s">Comprado ${p.compra?fLarga(p.compra):''}${p.tipo==='Mensual'?'':' · '+p.usadas+' de '+p.incluidas+' sesiones'}</span></div><span class="pill ${p.vencido?'p-red':'p-mute'}">${p.vencido?'Vencido':'Terminado'}</span></div>`).join('')}</div>`:''}
   <div class="lbl" style="margin-top:20px">PAGOS</div>
   <div class="k list">${r.pagos.length?r.pagos.slice(0,8).map(p=>`<div class="row" ${p.estado==='Pendiente'?`onclick="marcarPagado('${p.id}')"`:''}><div class="grow"><span class="t">${esc(p.concepto)}</span><span class="s">${fLarga(p.fecha)} · ${esc(p.metodo)}${p.estado==='Pendiente'?' · toca para marcar pagado':''}</span></div><span class="amt" style="color:${p.estado==='Pendiente'?'#F7CB5C':'var(--ok)'}">${money(p.monto)}</span></div>`).join(''):'<div class="empty">Sin pagos todavía</div>'}</div>
   <button class="btn" style="width:100%;margin-top:14px;background:none;color:var(--sub)" onclick='formCliente(false, ${JSON.stringify(c).replace(/'/g,"&#39;")})'>Editar datos del cliente</button>`;
 }
 function tarjetaPlan(planes, cid){
-  const p=planes[0];
-  if(!p) return `<div class="k card" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span style="color:var(--sub);font-size:14px">Sin plan todavía</span><button class="btn btn-red" style="height:40px" onclick="formPlan('${cid}')">Nuevo plan</button></div>`;
+  const act=planes.filter(p=>p.estado==='Activo');
+  if(!act.length) return `<div class="k card" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span style="color:var(--sub);font-size:14px">Sin servicios activos</span><button class="btn btn-red" style="height:40px" onclick="formPlan('${cid}')">Nuevo servicio</button></div>`;
+  return act.map(p=>tarjetaUno(p,cid)).join('');
+}
+function tarjetaUno(p, cid){
   const term=p.estado==='Terminado';
   let pct=0, txt='';
   if(p.tipo==='Mensual'){
     if(p.dias===null){ txt='La mensualidad empieza a contar cuando registre el pago'; }
     else { const total=Math.max(1,(new Date(p.vence)-new Date(p.inicio))/864e5); pct=Math.min(100,Math.max(0,100*(total-p.dias)/total)); txt= term?'Venció el '+fLarga(p.vence):(p.dias===0?'Vence hoy':'Quedan '+p.dias+' días · vence '+fLarga(p.vence)); }
-  } else { pct=p.incluidas?Math.min(100,100*p.usadas/p.incluidas):0; txt=p.usadas+' de '+p.incluidas+' sesiones'+(p.agendadas?' · '+p.agendadas+' agendada'+(p.agendadas>1?'s':''):''); }
+  } else { pct=p.incluidas?Math.min(100,100*p.usadas/p.incluidas):0; txt=p.usadas+' de '+p.incluidas+' sesion'+(p.incluidas>1?'es':'')+(p.agendadas?' · '+p.agendadas+' agendada'+(p.agendadas>1?'s':''):'')+(p.vence?' · '+(p.dias<0?'venció el '+fLarga(p.vence):'quedan '+p.dias+' días para usarlas (vence '+fLarga(p.vence)+')'):''); }
   const pago = p.pagado ? '<span class="pill p-ok">Pagado</span>' : `<button class="pill p-pen" style="border:0;cursor:pointer" onclick="marcarPagado('${p.pagoId}')">$ ${money(p.precio).slice(1)} pendiente · cobrar</button>`;
   return `<div class="k card" style="border-radius:24px">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><div><div class="lbl">${term?'PLAN TERMINADO':'PLAN ACTUAL'}</div><div class="u" style="font-size:15px;font-weight:500;margin-top:4px">${esc(p.nombre)}</div></div>${pago}</div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><div><div class="lbl">${term?'TERMINADO':'SERVICIO ACTIVO'}</div><div class="u" style="font-size:15px;font-weight:500;margin-top:4px">${esc(p.nombre)}</div></div>${pago}</div>
     <div style="position:relative;height:30px;margin-top:10px"><div style="position:absolute;left:0;right:0;top:21px;height:6px;border-radius:99px;background:rgba(255,255,255,.1)"></div><div style="position:absolute;left:0;width:${pct}%;top:21px;height:6px;border-radius:99px;background:${term?'#8E8084':'var(--red)'};transition:width .8s var(--ease)"></div>
     <svg style="position:absolute;left:calc(${pct}% - 8px);top:0" width="20" height="22" viewBox="0 0 24 24" fill="${term?'#8E8084':'#E2224F'}" stroke="${term?'#8E8084':'#E2224F'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22V4" fill="none"/><path d="M5 4c4-2 7 2 11 0v8c-4 2-7-2-11 0"/></svg>
     <svg style="position:absolute;right:-4px;top:0" width="20" height="22" viewBox="0 0 24 24" fill="none" stroke="#F0B429" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22V4"/><path d="M5 4c4-2 7 2 11 0v8c-4 2-7-2-11 0"/></svg></div>
     <div style="font-size:12px;color:var(--sub);margin-top:6px">${txt}</div>
-    ${term?`<button class="btn btn-red" style="width:100%;margin-top:12px;height:42px" onclick="formPlan('${cid}')">Renovar plan</button>`:''}
+    
   </div>`;
 }
 function formPlan(cid){
   const c=(S.boot.clientes||[]).find(x=>x.id===cid)||{};
-  abrir(`<h2>Nuevo plan</h2><div style="color:var(--sub);font-size:13px;margin:-6px 0 14px">${esc(c.nombre||'')}</div>
-  <div class="f"><label for="pl-s">Plan</label><select id="pl-s">${optPlanes()}</select></div>
+  abrir(`<h2>Nuevo servicio</h2><div style="color:var(--sub);font-size:13px;margin:-6px 0 14px">${esc(c.nombre||'')}</div>
+  <div class="f"><label for="pl-s">Servicio</label><select id="pl-s">${optPlanes()}</select></div>
   <div class="grid2" style="margin:0"><div class="f"><label for="pl-p">¿Ya pagó?</label><select id="pl-p"><option value="">Pendiente</option><option value="1">Sí, pagó</option></select></div><div class="f"><label for="pl-m">Método</label><select id="pl-m">${METODOS}</select></div></div>
-  <div style="font-size:12px;color:var(--sub);margin:-2px 0 12px">Las mensualidades duran un mes desde el día del pago. Los paquetes terminan al completar sus sesiones.</div>
+  <div style="font-size:12px;color:var(--sub);margin:-2px 0 12px">Mensualidades: un mes desde el pago. Paquetes y sesiones: una semana por cada sesión desde hoy (8 sesiones = 8 semanas).</div>
   <div class="err" id="pl-err"></div>
   <button class="btn btn-red" style="width:100%" id="pl-ok" onclick="guardarPlan('${cid}')">Guardar plan</button>`);
 }
 async function guardarPlan(cid){
   const d={clienteId:cid,servicioId:$('pl-s').value,pagado:!!$('pl-p').value,metodo:$('pl-m').value};
-  if(!d.servicioId){ const e=$('pl-err'); e.textContent='Elige un plan'; e.classList.add('on'); return; }
+  if(!d.servicioId){ const e=$('pl-err'); e.textContent='Elige un servicio'; e.classList.add('on'); return; }
   busy($('pl-ok'),true); await call('nuevoPlan',d).finally(()=>busy($('pl-ok'),false));
-  cerrar(); toast(d.pagado?'Plan registrado y pagado ✓':'Plan registrado · cobro pendiente'); S.boot.clientes=await call('getClientes'); refrescar();
+  cerrar(); toast(d.pagado?'Servicio registrado y pagado ✓':'Servicio registrado · cobro pendiente'); S.boot.clientes=await call('getClientes'); refrescar();
 }
 function marcarPagado(id){
   abrir(`<h2>Registrar cobro</h2>
