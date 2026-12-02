@@ -239,14 +239,46 @@ const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto'
 const ini = n => String(n||'?').trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase();
 const LS={get:k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
 function apiOk(u){ return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u); }
-async function call(fn, ...args){
+async function post(body, fn){
   let r;
+  body.pin=LS.get('move_pin');
   try{
-    const res=await fetch(LS.get('move_api'),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn:fn,args:args,pin:LS.get('move_pin')})});
+    const res=await fetch(LS.get('move_api'),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});
     r=await res.json();
   }catch(e){ toast('Sin conexión con el motor'); throw e; }
-  if(!r.ok){ if(r.auth===false && fn!=='login'){ LS.del('move_pin'); go('portada'); } if(fn!=='login') toast(r.error||'Error'); throw new Error(r.error||'Error'); }
+  if(!r.ok){ if(r.auth===false && fn!=='login'){ LS.del('move_pin'); go('portada'); } if(fn!=='login') toast(r.error||'Error'); const er=new Error(r.error||'Error'); er.auth=r.auth===false; throw er; }
   return r.data;
+}
+function call(fn, ...args){ return post({fn:fn,args:args}, fn); }
+/* varias acciones en un solo viaje: [['fn',[args]], ...] → [resultados] */
+function callMany(calls, fn){ return post({calls:calls}, fn||'many'); }
+/* lo que necesita la pantalla actual para refrescarse */
+function vistaCall(){
+  if(S.view==='hoy') return ['getHoy',[]];
+  if(S.view==='agenda') return ['getDia',[S.fecha]];
+  if(S.view==='ficha'&&S.fichaId) return ['getCliente',[S.fichaId]];
+  if(S.view==='caja'&&S.mes) return ['getCaja',[S.mes]];
+  if(S.view==='clientes') return ['getClientes',[]];
+  return null;
+}
+function pintarVista(r){
+  if(S.view==='hoy') cargarHoy(r);
+  else if(S.view==='agenda') cargarAgenda(r);
+  else if(S.view==='ficha') abrirFicha(S.fichaId,r);
+  else if(S.view==='caja') cargarCaja(r);
+  else if(S.view==='clientes') cargarClientes(r);
+}
+/* guarda y trae lo actualizado en el mismo viaje */
+async function guardar(write, conClientes, valido){
+  const calls=[write], v=vistaCall();
+  const cl = conClientes && S.view!=='clientes';
+  if(cl) calls.push(['getClientes',[]]);
+  if(v) calls.push(v);
+  const res=await callMany(calls);
+  if(valido && !valido(res[0])) return res[0];
+  let i=1; if(cl) S.boot.clientes=res[i++];
+  if(v) pintarVista(res[i]);
+  return res[0];
 }
 function toast(m){ const t=$('toast'); t.textContent=m; t.classList.add('on'); clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('on'),2600); }
 function d2s(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
@@ -263,7 +295,7 @@ function fLarga(s){ const d=s2d(s); return DIAS[d.getDay()]+' '+d.getDate()+' '+
 })();
 
 /* ===== navegación ===== */
-function go(v){
+function go(v,r){
   S.view=v;
   document.querySelectorAll('.view').forEach(s=>s.classList.toggle('on', s.id==='v-'+v));
   $('tabs').classList.toggle('hide', v==='portada');
@@ -271,7 +303,7 @@ function go(v){
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on', t.dataset.v===tabV));
   moverInd();
   window.scrollTo({top:0});
-  if(v==='hoy') cargarHoy();
+  if(v==='hoy') cargarHoy(r);
   if(v==='agenda') cargarAgenda();
   if(v==='clientes') cargarClientes();
   if(v==='caja') cargarCaja();
@@ -290,10 +322,11 @@ function cerrar(){ $('scrim').classList.remove('on'); $('sheet').classList.remov
 function busy(btn,on){ if(btn){ btn.classList.toggle('load',on); } }
 
 /* ===== HOY ===== */
-async function cargarHoy(){
+async function cargarHoy(r){
   const h=new Date().getHours();
   $('saludo').textContent = (h<12?'buenos días':h<19?'buenas tardes':'buenas noches')+', '+(LS.get('move_user')||'');
-  const r = await call('getHoy');
+  if(!r){ if(S.ultHoy) cargarHoy(S.ultHoy); r = await call('getHoy'); if(S.view!=='hoy') return; }
+  S.ultHoy=r;
   const d=s2d(r.hoy); $('hoy-fecha').textContent=(DIAS[d.getDay()]+' '+d.getDate()+' · '+MESES[d.getMonth()].slice(0,3)).toUpperCase();
   $('h-citas').textContent=r.citasHoy; $('h-cobrar').textContent=r.porCobrar;
   $('ring').setAttribute('stroke-dasharray', (314*r.ocupacion/100).toFixed(0)+' 314'); $('ring-t').textContent=r.ocupacion+'%';
@@ -305,7 +338,7 @@ async function cargarHoy(){
 /* ===== AGENDA ===== */
 function lunesDe(s){ const d=s2d(s); const w=(d.getDay()+6)%7; d.setDate(d.getDate()-w); return d2s(d); }
 function semana(n){ const d=s2d(S.semanaBase); d.setDate(d.getDate()+n); S.semanaBase=d2s(d); const f=s2d(S.fecha); f.setDate(f.getDate()+n); S.fecha=d2s(f); cargarAgenda(); }
-async function cargarAgenda(){
+async function cargarAgenda(r){
   if(!S.fecha){ S.fecha=S.boot.hoy; }
   S.semanaBase=lunesDe(S.fecha);
   const base=s2d(S.semanaBase);
@@ -314,8 +347,7 @@ async function cargarAgenda(){
   for(let i=0;i<6;i++){ const d=new Date(base); d.setDate(base.getDate()+i); const s=d2s(d);
     html+=`<button class="${s===S.fecha?'on':''} ${s===S.boot.hoy?'today':''}" onclick="S.fecha='${s}';cargarAgenda()"><span style="font-size:11px">${DIAS[d.getDay()]}</span><b>${d.getDate()}</b></button>`; }
   $('ag-dias').innerHTML=html;
-  $('ag-slots').innerHTML='<div class="empty">Cargando…</div>';
-  const r = await call('getDia', S.fecha);
+  if(!r){ $('ag-slots').innerHTML='<div class="empty">Cargando…</div>'; const f=S.fecha; r = await call('getDia', f); if(S.fecha!==f||S.view!=='agenda') return; }
   S.dia=r;
   $('lbl-f').textContent='FUNCIONAL · '+r.cupos.Funcional; $('lbl-c').textContent='CAMILLAS · '+r.cupos.Camilla;
   if(!r.abierto){ $('ag-slots').innerHTML='<div class="empty">El centro no atiende este día</div>'; return; }
@@ -339,7 +371,7 @@ function accionesCita(id){
   <div class="grid2"><button class="btn k" onclick="formReagendar('${id}')">Reagendar</button><button class="btn k" style="color:var(--red2)" onclick="estado('${id}','Cancelada')">Cancelar cita</button></div>
   ${c?`<button class="btn k" style="width:100%;margin-top:10px" onclick="cerrar();abrirFicha('${c.clienteId}')">Ver ficha del cliente</button>`:''}`);
 }
-async function estado(id,e){ await call('estadoCita',id,e); cerrar(); toast('Cita marcada: '+e); refrescar(); }
+async function estado(id,e){ cerrar(); toast('Guardando…'); await guardar(['estadoCita',[id,e]],true); toast('Cita marcada: '+e); }
 function refrescar(){ if(S.view==='agenda')cargarAgenda(); if(S.view==='hoy')cargarHoy(); if(S.view==='ficha'&&S.fichaId)abrirFicha(S.fichaId); if(S.view==='caja')cargarCaja(); if(S.view==='clientes')cargarClientes(); }
 
 /* ===== formularios: cita ===== */
@@ -360,13 +392,13 @@ function formCita(p){
   <div class="err" id="ct-err"></div><div class="chips" id="ct-sug"></div>
   <button class="btn btn-red" style="width:100%" id="ct-ok" onclick="guardarCita()">Agendar</button>
   <button class="btn" style="width:100%;margin-top:8px;background:none;color:var(--sub)" onclick="formCliente(true)">+ Cliente nuevo</button>`);
-  if(p.clienteId) cargarContratos();
+  if(p.clienteId) cargarContratos(p.planes);
 }
-async function cargarContratos(){
+async function cargarContratos(pre){
   const cid=$('ct-c').value, s=$('ct-s');
   if(!cid){ s.innerHTML=optServicios(''); onServ(); return; }
-  s.innerHTML='<option value="">Cargando servicios…</option>';
-  let pl=[]; try{ pl=await call('getPlanesCliente',cid); }catch(e){}
+  let pl=pre||[];
+  if(!pre){ s.innerHTML='<option value="">Cargando servicios…</option>'; try{ pl=await call('getPlanesCliente',cid); }catch(e){} }
   if($('ct-c').value!==cid) return;
   const ok=pl.filter(p=>p.tipo==='Mensual'||p.restantes>0);
   let h='<option value="">Elegir servicio…</option>';
@@ -384,9 +416,10 @@ async function guardarCita(){
   const err=$('ct-err'); err.classList.remove('on'); $('ct-sug').innerHTML='';
   if(!d.clienteId||!(d.planId||d.servicioId)||!d.fecha){ err.textContent='Elige cliente, servicio y fecha'; err.classList.add('on'); return; }
   busy($('ct-ok'),true);
-  const r=await call('crearCita',d).finally(()=>busy($('ct-ok'),false));
-  if(!r.ok){ err.textContent=r.msg; err.classList.add('on'); $('ct-sug').innerHTML=(r.sugerencias||[]).map(h=>`<button class="chip" onclick="$('ct-h').value='${h}';guardarCita()">${h}</button>`).join(''); return; }
-  cerrar(); toast(r.plan?'Cita agendada · '+r.plan:'Cita agendada ✓'); S.fecha=d.fecha; refrescar();
+  const prev=S.fecha; if(S.view==='agenda') S.fecha=d.fecha;
+  const r=await guardar(['crearCita',[d]],!!d.nuevo,x=>x.ok).finally(()=>busy($('ct-ok'),false));
+  if(!r.ok){ S.fecha=prev; err.textContent=r.msg; err.classList.add('on'); $('ct-sug').innerHTML=(r.sugerencias||[]).map(h=>`<button class="chip" onclick="$('ct-h').value='${h}';guardarCita()">${h}</button>`).join(''); return; }
+  cerrar(); toast(r.plan?'Cita agendada · '+r.plan:'Cita agendada ✓');
 }
 function formReagendar(id){
   const c=((S.dia&&S.dia.citas)||[]).find(x=>x.id===id)||{};
@@ -397,14 +430,14 @@ function formReagendar(id){
 }
 async function guardarReagenda(id){
   const d={id:id,fecha:$('rg-f').value,hora:$('rg-h').value}; const err=$('rg-err'); err.classList.remove('on');
-  busy($('rg-ok'),true); const r=await call('reagendarCita',d).finally(()=>busy($('rg-ok'),false));
+  busy($('rg-ok'),true); const r=await guardar(['reagendarCita',[d]],false,x=>x.ok).finally(()=>busy($('rg-ok'),false));
   if(!r.ok){ err.textContent=r.msg; err.classList.add('on'); $('rg-sug').innerHTML=(r.sugerencias||[]).map(h=>`<button class="chip" onclick="$('rg-h').value='${h}';guardarReagenda('${id}')">${h}</button>`).join(''); return; }
-  cerrar(); toast('Cita reagendada ✓'); refrescar();
+  cerrar(); toast('Cita reagendada ✓');
 }
 
 /* ===== CLIENTES ===== */
 document.querySelectorAll('#cl-seg button').forEach(b=>b.onclick=()=>{ document.querySelectorAll('#cl-seg button').forEach(x=>x.classList.toggle('on',x===b)); S.filtro=b.dataset.f; pintarClientes(); });
-async function cargarClientes(){ S.boot.clientes = await call('getClientes'); pintarClientes(); }
+async function cargarClientes(r){ if(r){ S.boot.clientes=r; pintarClientes(); return; } pintarClientes(); S.boot.clientes = await call('getClientes'); if(S.view==='clientes') pintarClientes(); }
 function pintarClientes(){
   const q=($('cl-q').value||'').toLowerCase();
   let l=S.boot.clientes.filter(c=>String(c.nombre).toLowerCase().includes(q));
@@ -441,17 +474,28 @@ async function guardarCliente(desdeCita,id){
   const d={id:id||null,nombre:$('nc-n').value.trim(),tel:$('nc-t').value.trim(),email:$('nc-e').value.trim(),notas:$('nc-o').value.trim(),estado:$('nc-s')?$('nc-s').value:'Activo'};
   if($('nc-p')&&$('nc-p').value){ d.planServicioId=$('nc-p').value; d.planPagado=!!$('nc-pe').value; d.metodo=$('nc-me').value; }
   if(!d.nombre){ const e=$('nc-err'); e.textContent='Escribe el nombre'; e.classList.add('on'); return; }
-  busy($('nc-ok'),true); const nid=await call('guardarCliente',d).finally(()=>busy($('nc-ok'),false));
-  S.boot.clientes = await call('getClientes');
-  toast(id?'Cliente actualizado ✓':'Cliente creado ✓');
-  if(desdeCita) formCita({clienteId:nid}); else { cerrar(); if(id) abrirFicha(id); else refrescar(); }
+  busy($('nc-ok'),true);
+  let nid;
+  try{
+    if(desdeCita){
+      const res=await callMany([['guardarCliente',[d]],['getClientes',[]],['getPlanesCliente',['$0']]]);
+      nid=res[0]; S.boot.clientes=res[1]; toast(id?'Cliente actualizado ✓':'Cliente creado ✓');
+      formCita({clienteId:nid,planes:res[2]}); return;
+    }
+    if(id && !(S.view==='ficha'&&S.fichaId===id)){
+      const res=await callMany([['guardarCliente',[d]],['getClientes',[]],['getCliente',[id]]]);
+      S.boot.clientes=res[1]; cerrar(); toast('Cliente actualizado ✓'); abrirFicha(id,res[2]); return;
+    }
+    await guardar(['guardarCliente',[d]],true);
+    cerrar(); toast(id?'Cliente actualizado ✓':'Cliente creado ✓');
+  }finally{ busy($('nc-ok'),false); }
 }
 
 /* ===== FICHA ===== */
-async function abrirFicha(id){
+async function abrirFicha(id,r){
   S.fichaId=id; if(S.view!=='ficha'){ S.view='ficha'; document.querySelectorAll('.view').forEach(s=>s.classList.toggle('on',s.id==='v-ficha')); document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.v==='clientes')); moverInd(); window.scrollTo({top:0}); }
-  $('fi-body').innerHTML='<div class="empty">Cargando…</div>';
-  const r=await call('getCliente',id); const c=r.cliente; S.ficha=r;
+  if(!r){ $('fi-body').innerHTML='<div class="empty">Cargando…</div>'; r=await call('getCliente',id); if(S.fichaId!==id||S.view!=='ficha') return; }
+  const c=r.cliente; S.ficha=r;
   const partes=String(c.nombre).split(' '); const nom=partes.shift(); const ape=partes.join(' ');
   const pend=r.pagos.filter(p=>p.estado==='Pendiente').length;
   S.dia = S.dia || {citas:[]};
@@ -506,23 +550,22 @@ function formPlan(cid){
 async function guardarPlan(cid){
   const d={clienteId:cid,servicioId:$('pl-s').value,pagado:!!$('pl-p').value,metodo:$('pl-m').value};
   if(!d.servicioId){ const e=$('pl-err'); e.textContent='Elige un servicio'; e.classList.add('on'); return; }
-  busy($('pl-ok'),true); await call('nuevoPlan',d).finally(()=>busy($('pl-ok'),false));
-  cerrar(); toast(d.pagado?'Servicio registrado y pagado ✓':'Servicio registrado · cobro pendiente'); S.boot.clientes=await call('getClientes'); refrescar();
+  busy($('pl-ok'),true); await guardar(['nuevoPlan',[d]],true).finally(()=>busy($('pl-ok'),false));
+  cerrar(); toast(d.pagado?'Servicio registrado y pagado ✓':'Servicio registrado · cobro pendiente');
 }
 function marcarPagado(id){
   abrir(`<h2>Registrar cobro</h2>
   <div class="f"><label for="mp-m">Método de pago</label><select id="mp-m">${METODOS}</select></div>
   <button class="btn btn-red" style="width:100%" id="mp-ok" onclick="confirmarPago('${id}')">Marcar como pagado</button>`);
 }
-async function confirmarPago(id){ busy($('mp-ok'),true); await call('marcarPagado',id,$('mp-m').value).finally(()=>busy($('mp-ok'),false)); cerrar(); toast('Pago registrado ✓'); S.boot.clientes=await call('getClientes'); refrescar(); }
+async function confirmarPago(id){ busy($('mp-ok'),true); await guardar(['marcarPagado',[id,$('mp-m').value]],true).finally(()=>busy($('mp-ok'),false)); cerrar(); toast('Pago registrado ✓'); }
 
 /* ===== CAJA ===== */
 function mes(n){ const p=S.mes.split('-').map(Number); const d=new Date(p[0],p[1]-1+n,1); S.mes=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); cargarCaja(); }
-async function cargarCaja(){
+async function cargarCaja(r){
   S.mes=S.mes||S.boot.hoy.slice(0,7);
   const p=S.mes.split('-').map(Number); $('cj-mes').textContent=MESES[p[1]-1]+' '+p[0];
-  $('cj-movs').innerHTML='<div class="empty">Cargando…</div>';
-  const r=await call('getCaja',S.mes);
+  if(!r){ $('cj-movs').innerHTML='<div class="empty">Cargando…</div>'; const m=S.mes; r=await call('getCaja',m); if(S.mes!==m||S.view!=='caja') return; }
   $('cj-bal').textContent=money(r.balance); $('cj-in').textContent=money(r.ingresos); $('cj-out').textContent=money(r.gastos);
   const UP='<path d="M12 19V5M6 11l6-6 6 6"/>', DN='<path d="M12 5v14M6 13l6 6 6-6"/>';
   $('cj-movs').innerHTML = r.movimientos.length ? r.movimientos.map(m=>`<div class="row" ${m.estado==='Pendiente'?`onclick="marcarPagado('${m.id}')"`:''}><span class="mv" style="background:${m.tipo==='in'?'rgba(70,190,120,.14);color:var(--ok)':'rgba(226,34,79,.16);color:var(--red2)'}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${m.tipo==='in'?UP:DN}</svg></span><div class="grow"><span class="t">${esc(m.titulo)}</span><span class="s">${fLarga(m.fecha)} · ${esc(m.sub)}${m.estado==='Pendiente'?' · pendiente':''}</span></div><span class="amt" style="color:${m.tipo==='in'?(m.estado==='Pendiente'?'#F7CB5C':'var(--ok)'):'var(--red2)'}">${m.tipo==='in'?'+':'−'} ${money(m.monto)}</span></div>`).join('') : '<div class="empty">Sin movimientos este mes</div>';
@@ -541,8 +584,8 @@ async function guardarPago(){
   const d={clienteId:$('pg-c').value,concepto:s?s.nombre:'',monto:$('pg-m').value,metodo:$('pg-me').value,periodo:$('pg-p').value,estado:$('pg-e').value};
   const e=$('pg-err'); e.classList.remove('on');
   if(!d.clienteId||!(Number(d.monto)>0)){ e.textContent='Elige el cliente y escribe el monto'; e.classList.add('on'); return; }
-  busy($('pg-ok'),true); await call('registrarPago',d).finally(()=>busy($('pg-ok'),false));
-  cerrar(); toast(d.estado==='Pendiente'?'Pago pendiente registrado':'Pago registrado ✓'); refrescar();
+  busy($('pg-ok'),true); await guardar(['registrarPago',[d]],true).finally(()=>busy($('pg-ok'),false));
+  cerrar(); toast(d.estado==='Pendiente'?'Pago pendiente registrado':'Pago registrado ✓');
 }
 function formGasto(){
   abrir(`<h2>Registrar gasto</h2>
@@ -556,8 +599,8 @@ function formGasto(){
 async function guardarGasto(){
   const d={categoria:$('gs-c').value,descripcion:$('gs-d').value,monto:$('gs-m').value,tipo:$('gs-t').value,fecha:$('gs-f').value};
   if(!(Number(d.monto)>0)){ const e=$('gs-err'); e.textContent='Escribe el monto'; e.classList.add('on'); return; }
-  busy($('gs-ok'),true); await call('registrarGasto',d).finally(()=>busy($('gs-ok'),false));
-  cerrar(); toast('Gasto registrado ✓'); refrescar();
+  busy($('gs-ok'),true); await guardar(['registrarGasto',[d]]).finally(()=>busy($('gs-ok'),false));
+  cerrar(); toast('Gasto registrado ✓');
 }
 
 /* ===== arranque ===== */
@@ -579,16 +622,16 @@ async function entrar(){
     if(!apiOk(api)){ err.textContent='Revisa el enlace del motor'; err.classList.add('on'); return; }
     if(pin.length<4){ err.textContent='Escribe tu PIN'; err.classList.add('on'); return; }
     LS.set('move_api',api); LS.set('move_pin',pin);
-    busy(btn,true);
-    try{ const u=await call('login'); LS.set('move_user',u.nombre); }
-    catch(e){ LS.del('move_pin'); err.textContent=e.message||'No se pudo entrar'; err.classList.add('on'); busy(btn,false); return; }
   }
   busy(btn,true); btn.textContent='Cargando…';
   try{
-    S.boot=await call('getBoot'); S.fecha=S.boot.hoy;
+    const res=await callMany([['login',[]],['getBoot',[]],['getHoy',[]]],'login');
+    LS.set('move_user',res[0].nombre);
+    S.boot=res[1]; S.fecha=S.boot.hoy; S.ultHoy=res[2];
     if(!LS.get('move_foto')){ call('getFoto').then(f=>{ LS.set('move_foto',f); $('photo').src=f; }).catch(()=>{}); }
-    go('hoy');
-  }finally{ busy(btn,false); btn.textContent='Entrar'; pintarLogin(); }
+    go('hoy',res[2]);
+  }catch(e){ if(e.auth) LS.del('move_pin'); err.textContent=e.message||'No se pudo entrar'; err.classList.add('on'); }
+  finally{ busy(btn,false); btn.textContent='Entrar'; pintarLogin(); }
 }
 function salir(){ LS.del('move_pin'); LS.del('move_user'); go('portada'); pintarLogin(); }
 go('portada');
